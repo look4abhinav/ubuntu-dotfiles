@@ -1,8 +1,8 @@
 -- Autocmds
 local augroup = vim.api.nvim_create_augroup("Config", { clear = true })
 
--- Save normal modified file buffers on focus lost / buffer leave
-vim.api.nvim_create_autocmd({ "FocusLost", "BufLeave" }, {
+-- Save modified file buffers on focus loss without overriding forced discards
+vim.api.nvim_create_autocmd("FocusLost", {
 	group = augroup,
 	callback = function()
 		if

@@ -68,7 +68,7 @@ class DotfileTests(unittest.TestCase):
             ".zshrc": "~/.config/ubuntu-setup/zshrc",
             ".gitconfig": "~/.config/ubuntu-setup/gitconfig",
             ".config/nvim/init.lua": "~/.config/ubuntu-setup/nvim.lua",
-            ".config/tmux/tmux.conf": "~/.config/ubuntu-setup/tmux.conf",
+            ".config/tmux/tmux.conf": "$HOME/.config/ubuntu-setup/tmux.conf",
         }
         for path, hook in hooks.items():
             with self.subTest(path=path):
@@ -76,7 +76,7 @@ class DotfileTests(unittest.TestCase):
         zsh_lines = [line for line in read(".zshrc").splitlines() if line.strip()]
         self.assertIn("source ~/.config/ubuntu-setup/zshrc", zsh_lines[-1])
         tmux_lines = [line for line in read(".config/tmux/tmux.conf").splitlines() if line.strip()]
-        self.assertIn("source-file ~/.config/ubuntu-setup/tmux.conf", tmux_lines[-1])
+        self.assertIn("source-file $HOME/.config/ubuntu-setup/tmux.conf", tmux_lines[-1])
         self.assertIn("~/.config/ubuntu-setup/p10k.zsh", read(".zshrc"))
         init = read(".config/nvim/init.lua")
         self.assertGreater(init.index("ubuntu-setup/nvim.lua"), init.index('require("plugins")'))
@@ -104,6 +104,8 @@ class DotfileTests(unittest.TestCase):
     def test_neovim_safety_and_inlay_hints(self) -> None:
         autocmds = read(".config/nvim/lua/autocmds.lua")
         self.assertIn('vim.cmd("silent update")', autocmds)
+        self.assertIn('"FocusLost"', autocmds)
+        self.assertNotIn('"BufLeave"', autocmds)
         self.assertIn("vim.bo.modified", autocmds)
         self.assertIn("vim.bo.readonly", autocmds)
         plugins = read(".config/nvim/lua/plugins.lua")
@@ -123,10 +125,161 @@ class DotfileTests(unittest.TestCase):
         self.assertIn('XDG_DATA_HOME', zshrc)
         self.assertIn('XDG_CACHE_HOME', zshrc)
         self.assertIn('stdpath("data")', plugins)
-        self.assertIn("~/.local/share/tmux/plugins", tmux)
+        self.assertIn("$HOME/.local/share/tmux/plugins", tmux)
+        self.assertNotIn("TMUX_PLUGIN_MANAGER_PATH '~", tmux)
         self.assertNotIn("~/.config/tmux/plugins", tmux)
         self.assertIn("catppuccin/tmux#v2.1.0", tmux)
         self.assertNotRegex(tmux, r"(?m)^run ")
+
+    def test_neovim_autosave_preserves_forced_discard(self) -> None:
+        nvim = shutil.which("nvim")
+        self.assertIsNotNone(nvim, "Neovim is required")
+        assert nvim is not None
+        autocmds = ROOT / ".config/nvim/lua/autocmds.lua"
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            discarded = base / "discarded.txt"
+            discarded.write_text("original\n", encoding="utf-8")
+            result = subprocess.run(
+                [
+                    nvim,
+                    "--headless",
+                    "-u",
+                    "NONE",
+                    "-i",
+                    "NONE",
+                    "-n",
+                    str(discarded),
+                    "-c",
+                    f"lua dofile({json.dumps(str(autocmds))})",
+                    "-c",
+                    "call setline(1, 'changed')",
+                    "-c",
+                    "bd!",
+                    "-c",
+                    "qa!",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(discarded.read_text(encoding="utf-8"), "original\n")
+
+            focused = base / "focused.txt"
+            focused.write_text("original\n", encoding="utf-8")
+            result = subprocess.run(
+                [
+                    nvim,
+                    "--headless",
+                    "-u",
+                    "NONE",
+                    "-i",
+                    "NONE",
+                    "-n",
+                    str(focused),
+                    "-c",
+                    f"lua dofile({json.dumps(str(autocmds))})",
+                    "-c",
+                    "call setline(1, 'changed')",
+                    "-c",
+                    "doautocmd FocusLost",
+                    "-c",
+                    "qa!",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(focused.read_text(encoding="utf-8"), "changed\n")
+
+    def test_zinit_incomplete_clone_fails_soft(self) -> None:
+        zsh = shutil.which("zsh")
+        self.assertIsNotNone(zsh, "zsh is required")
+        assert zsh is not None
+        zshrc = read(".zshrc")
+        snippet = zshrc[zshrc.index("ZINIT_HOME="):zshrc.index("# 4. HISTORY")]
+        for partial_git in (False, True):
+            with self.subTest(partial_git=partial_git), tempfile.TemporaryDirectory() as temporary:
+                base = Path(temporary)
+                zinit = base / "data/zinit/zinit.git"
+                (zinit / ".git" if partial_git else zinit).mkdir(parents=True)
+                bin_dir = base / "bin"
+                bin_dir.mkdir()
+                git = bin_dir / "git"
+                git.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+                git.chmod(git.stat().st_mode | stat.S_IXUSR)
+                snippet_path = base / "zinit-section.zsh"
+                snippet_path.write_text(snippet, encoding="utf-8")
+                env = os.environ.copy()
+                env.update({
+                    "HOME": str(base),
+                    "XDG_DATA_HOME": str(base / "data"),
+                    "PATH": str(bin_dir) + os.pathsep + os.defpath,
+                })
+                result = subprocess.run(
+                    [zsh, "-f", "-c", f"source {shlex.quote(str(snippet_path))}\nprint -r -- ZSH_STILL_OK"],
+                    capture_output=True,
+                    text=True,
+                    env=env,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), "ZSH_STILL_OK")
+                self.assertIn("Zinit is unavailable", result.stderr)
+
+    def test_tmux_plugin_path_expands_home(self) -> None:
+        tmux = shutil.which("tmux")
+        self.assertIsNotNone(tmux, "tmux is required")
+        assert tmux is not None
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            home = base / "home"
+            socket_dir = base / "tmp"
+            home.mkdir()
+            socket_dir.mkdir()
+            scripts = [
+                home / ".local/share/tmux/plugins/tpm/tpm",
+                home / ".local/share/tmux/plugins/tpm/bin/install_plugins",
+                home / ".local/share/tmux/plugins/tmux/catppuccin.tmux",
+            ]
+            for script in scripts:
+                script.parent.mkdir(parents=True, exist_ok=True)
+                script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                script.chmod(script.stat().st_mode | stat.S_IXUSR)
+            local_dir = home / ".config/ubuntu-setup"
+            local_dir.mkdir(parents=True)
+            (local_dir / "tmux.conf").write_text("set-option -g @local_probe loaded\n", encoding="utf-8")
+            env = os.environ.copy()
+            env.update({"HOME": str(home), "TMUX_TMPDIR": str(socket_dir)})
+            env.pop("TMUX", None)
+            socket = f"dotfiles-probe-{os.getpid()}"
+            try:
+                result = subprocess.run(
+                    [tmux, "-L", socket, "-f", str(ROOT / ".config/tmux/tmux.conf"), "new-session", "-d", "-s", "probe"],
+                    cwd=base,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                plugin_path = subprocess.run(
+                    [tmux, "-L", socket, "show-environment", "-g", "TMUX_PLUGIN_MANAGER_PATH"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+                self.assertEqual(plugin_path, f"TMUX_PLUGIN_MANAGER_PATH={home}/.local/share/tmux/plugins")
+                local_probe = subprocess.run(
+                    [tmux, "-L", socket, "show-options", "-gv", "@local_probe"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+                self.assertEqual(local_probe, "loaded")
+                self.assertFalse((base / "~").exists())
+            finally:
+                subprocess.run([tmux, "-L", socket, "kill-server"], env=env, capture_output=True)
 
     def test_shell_integration_cache_refreshes_and_preserves_good_cache(self) -> None:
         zsh = shutil.which("zsh")
@@ -201,7 +354,7 @@ class DotfileTests(unittest.TestCase):
         self.assertLess(zshrc.index(override_marker), reload_line_start)
         reload_line = zshrc[reload_line_start:reload_line_end]
         self.assertIn("functions[p10k]", reload_line)
-        self.assertIn("&& p10k reload", reload_line)
+        self.assertIn("|| p10k reload", reload_line)
         snippet = zshrc[zshrc.index(base_marker):reload_line_end] + "\n"
         cases = [
             (True, ["base", "override", "reload"]),

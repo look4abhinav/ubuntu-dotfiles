@@ -25,42 +25,55 @@ fi
 # =============================================================================
 ZINIT_HOME="${XDG_DATA_HOME:-${HOME}/.local/share}/zinit/zinit.git"
 
-if [ ! -d "$ZINIT_HOME" ]; then
-   mkdir -p "$(dirname "$ZINIT_HOME")"
-   git clone https://github.com/zdharma-continuum/zinit.git "$ZINIT_HOME"
+# A partial clone must not make every subsequent interactive shell fail.
+if [[ ! -r "$ZINIT_HOME/zinit.zsh" ]]; then
+  if [[ -d "$ZINIT_HOME/.git" ]]; then
+    git -C "$ZINIT_HOME" pull --ff-only --quiet >/dev/null 2>&1 || true
+  elif [[ -e "$ZINIT_HOME" ]]; then
+    mv "$ZINIT_HOME" "${ZINIT_HOME}.incomplete.$$" >/dev/null 2>&1 || true
+  fi
+  if [[ ! -e "$ZINIT_HOME" ]]; then
+    mkdir -p "$(dirname "$ZINIT_HOME")"
+    git clone --quiet https://github.com/zdharma-continuum/zinit.git "$ZINIT_HOME" >/dev/null 2>&1 || true
+  fi
 fi
-source "${ZINIT_HOME}/zinit.zsh"
 
 # =============================================================================
 # 3. THEME & PLUGINS
 # =============================================================================
-zinit ice depth=1; zinit light romkatv/powerlevel10k
+if [[ -r "$ZINIT_HOME/zinit.zsh" ]]; then
+  source "$ZINIT_HOME/zinit.zsh"
 
-# Defer OMZ snippets
-zinit wait lucid for \
-    OMZL::git.zsh \
-    OMZP::git \
-    OMZP::gh \
-    OMZP::sudo \
-    OMZP::ubuntu \
-    OMZP::uv \
-    OMZP::aws \
-    OMZP::python \
-    OMZP::command-not-found
+  zinit ice depth=1; zinit light romkatv/powerlevel10k
 
-# Defer heavy plugins & completions
-zinit wait lucid for \
-    atinit"zicompinit; zicdreplay" \
-        zsh-users/zsh-completions \
-        Aloxaf/fzf-tab \
-    atload"!_zsh_autosuggest_start" \
-        zsh-users/zsh-autosuggestions \
-    atinit"ZINIT[COMPINIT_OPTS]=-C; zicompinit; zicdreplay" \
-        zsh-users/zsh-syntax-highlighting
+  zinit wait lucid for \
+      OMZL::git.zsh \
+      OMZP::git \
+      OMZP::gh \
+      OMZP::sudo \
+      OMZP::ubuntu \
+      OMZP::uv \
+      OMZP::aws \
+      OMZP::python \
+      OMZP::command-not-found
 
-[[ ! -r ~/.p10k.zsh ]] || source ~/.p10k.zsh
-[[ ! -r ~/.config/ubuntu-setup/p10k.zsh ]] || source ~/.config/ubuntu-setup/p10k.zsh
-(( $+functions[p10k] )) && p10k reload
+  zinit wait lucid for \
+      atinit"zicompinit; zicdreplay" \
+          zsh-users/zsh-completions \
+          Aloxaf/fzf-tab \
+      atload"!_zsh_autosuggest_start" \
+          zsh-users/zsh-autosuggestions \
+      atinit"ZINIT[COMPINIT_OPTS]=-C; zicompinit; zicdreplay" \
+          zsh-users/zsh-syntax-highlighting
+
+  [[ ! -r ~/.p10k.zsh ]] || source ~/.p10k.zsh
+  [[ ! -r ~/.config/ubuntu-setup/p10k.zsh ]] || source ~/.config/ubuntu-setup/p10k.zsh
+  (( ! $+functions[p10k] )) || p10k reload
+else
+  print -u2 "Zinit is unavailable at $ZINIT_HOME; continuing without shell plugins."
+  PROMPT='%F{magenta}❯%f '
+  RPROMPT=''
+fi
 
 # =============================================================================
 # 4. HISTORY

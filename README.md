@@ -27,7 +27,7 @@ Generated state is kept outside the checkout:
 - zinit: `${XDG_DATA_HOME:-~/.local/share}/zinit`
 - zsh integration caches and Powerlevel10k instant prompt: `${XDG_CACHE_HOME:-~/.cache}`
 - Neovim plugins: Neovim's `stdpath("data")`
-- tmux plugins: `~/.local/share/tmux/plugins`, the default XDG data location
+- tmux plugins: `$XDG_DATA_HOME/tmux/plugins`, defaulting to `~/.local/share/tmux/plugins`
 
 The fzf, zoxide, uv, and herdr integration caches regenerate when their executable is newer than the cache. Generation uses a temporary file and atomic rename; a failed or empty generation preserves the previous usable cache. A cache is sourced only while its command is installed.
 
