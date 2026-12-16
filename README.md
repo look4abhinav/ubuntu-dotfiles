@@ -9,10 +9,12 @@ No hook is required. Missing files are ignored, and examples are starting points
 | Hook | Loaded by | Purpose |
 | --- | --- | --- |
 | `~/.config/ubuntu-setup/zshrc` | Last line of `.zshrc` | Machine-specific exports, aliases, functions, and other zsh overrides |
-| `~/.config/ubuntu-setup/p10k.zsh` | Immediately after `~/.p10k.zsh` | Powerlevel10k overrides without changing the generated prompt config |
+| `~/.config/ubuntu-setup/p10k.zsh` | Immediately after `~/.p10k.zsh`, followed by `p10k reload` when available | Powerlevel10k overrides without changing the generated prompt config |
 | `~/.config/ubuntu-setup/gitconfig` | Include at the end of `.gitconfig` | Personal identity, signing key, and signing policy |
 | `~/.config/ubuntu-setup/nvim.lua` | End of Neovim `init.lua`, after shared modules | Machine-specific Neovim settings and plugin extensions |
 | `~/.config/ubuntu-setup/tmux.conf` | Last command in `tmux.conf` | Machine-specific tmux bindings and options |
+
+The checkout root is also a GNU Stow package. With `stow --no-folding`, `.stow-local-ignore` keeps `README.md`, `examples/`, `tests/`, `.github/`, and VCS files out of `$HOME` while linking `.zshrc`, `.gitconfig`, `AGENTS.md`, and `.config/` files.
 
 To set up Git identity and SSH signing, copy `examples/gitconfig` to the hook path and replace its placeholder values. The shared Git config calls `gh` through `PATH`, so a GitHub credential helper works on systems where `gh` is not installed in `/usr/bin`.
 

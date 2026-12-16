@@ -13,6 +13,6 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install syntax-check tools
-        run: sudo apt-get update && sudo apt-get install -y zsh neovim
+        run: sudo apt-get update && sudo apt-get install -y zsh neovim stow
       - name: Test dotfiles
         run: tests/run.sh

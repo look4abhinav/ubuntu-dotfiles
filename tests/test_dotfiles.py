@@ -187,5 +187,86 @@ class DotfileTests(unittest.TestCase):
             self.assertFalse((stale.parent / "herdr.zsh").exists())
 
 
+    def test_p10k_local_override_reloads_after_sourcing(self) -> None:
+        zsh = shutil.which("zsh")
+        self.assertIsNotNone(zsh, "zsh is required")
+        assert zsh is not None
+        zshrc = read(".zshrc")
+        base_marker = "[[ ! -r ~/.p10k.zsh ]] || source ~/.p10k.zsh"
+        override_marker = "[[ ! -r ~/.config/ubuntu-setup/p10k.zsh ]] || source ~/.config/ubuntu-setup/p10k.zsh"
+        reload_index = zshrc.index("p10k reload")
+        reload_line_start = zshrc.rindex("\n", 0, reload_index) + 1
+        reload_line_end = zshrc.index("\n", reload_index)
+        self.assertLess(zshrc.index(base_marker), zshrc.index(override_marker))
+        self.assertLess(zshrc.index(override_marker), reload_line_start)
+        reload_line = zshrc[reload_line_start:reload_line_end]
+        self.assertIn("functions[p10k]", reload_line)
+        self.assertIn("&& p10k reload", reload_line)
+        snippet = zshrc[zshrc.index(base_marker):reload_line_end] + "\n"
+        cases = [
+            (True, ["base", "override", "reload"]),
+            (False, ["base", "override"]),
+        ]
+        for defines_p10k, expected in cases:
+            with self.subTest(defines_p10k=defines_p10k):
+                with tempfile.TemporaryDirectory() as temporary:
+                    home = Path(temporary)
+                    config_dir = home / ".config/ubuntu-setup"
+                    config_dir.mkdir(parents=True)
+                    base_body = "print -r -- base\n"
+                    if defines_p10k:
+                        base_body += "p10k() { print -r -- reload; }\n"
+                    (home / ".p10k.zsh").write_text(base_body, encoding="utf-8")
+                    (config_dir / "p10k.zsh").write_text("print -r -- override\n", encoding="utf-8")
+                    snippet_path = home / "p10k-snippet.zsh"
+                    snippet_path.write_text(snippet, encoding="utf-8")
+                    env = os.environ.copy()
+                    env.update({"HOME": str(home)})
+                    script = f"source {shlex.quote(str(snippet_path))}\nprint -r -- done\n"
+                    result = subprocess.run([zsh, "-f", "-c", script], capture_output=True, text=True, env=env)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.splitlines(), [*expected, "done"])
+
+    def test_stow_local_ignore_excludes_maintainer_files(self) -> None:
+        expected_ignore = [
+            r"^\.git(/|$)",
+            r"^\.gitignore$",
+            r"^\.github(/|$)",
+            r"^README\.md$",
+            r"^examples(/|$)",
+            r"^tests(/|$)",
+            r"^\.stow-local-ignore$",
+        ]
+        self.assertEqual(read(".stow-local-ignore").splitlines(), expected_ignore)
+        stow = shutil.which("stow")
+        self.assertIsNotNone(stow, "stow is required")
+        assert stow is not None
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary) / "home"
+            home.mkdir()
+            # GNU Stow 2.3.1 wraps path-based local-ignore regexps in
+            # (^|/)...(/|$), so leading ^ anchors only work as direct ignore
+            # regexes. Feed the file's exact lines as --ignore arguments.
+            ignore_args = [f"--ignore={pattern}" for pattern in expected_ignore]
+            result = subprocess.run(
+                [stow, "--no-folding", *ignore_args, f"--dir={ROOT.parent}", f"--target={home}", ROOT.name],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for ignored in ("README.md", "examples", "tests", ".github", ".gitignore", ".stow-local-ignore", ".git"):
+                with self.subTest(ignored=ignored):
+                    target = home / ignored
+                    self.assertFalse(target.exists() or target.is_symlink(), ignored)
+            for linked in (".zshrc", ".gitconfig", "AGENTS.md", ".config/nvim/init.lua", ".config/tmux/tmux.conf"):
+                with self.subTest(linked=linked):
+                    target = home / linked
+                    self.assertTrue(target.is_symlink(), linked)
+                    self.assertEqual(target.resolve(), (ROOT / linked).resolve())
+            for directory in (".config", ".config/nvim", ".config/tmux"):
+                with self.subTest(directory=directory):
+                    target = home / directory
+                    self.assertTrue(target.is_dir() and not target.is_symlink(), directory)
+
 if __name__ == "__main__":
     unittest.main()

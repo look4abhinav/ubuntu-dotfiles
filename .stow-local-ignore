@@ -1,0 +1,7 @@
+^\.git(/|$)
+^\.gitignore$
+^\.github(/|$)
+^README\.md$
+^examples(/|$)
+^tests(/|$)
+^\.stow-local-ignore$

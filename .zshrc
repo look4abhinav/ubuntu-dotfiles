@@ -60,6 +60,7 @@ zinit wait lucid for \
 
 [[ ! -r ~/.p10k.zsh ]] || source ~/.p10k.zsh
 [[ ! -r ~/.config/ubuntu-setup/p10k.zsh ]] || source ~/.config/ubuntu-setup/p10k.zsh
+(( $+functions[p10k] )) && p10k reload
 
 # =============================================================================
 # 4. HISTORY
