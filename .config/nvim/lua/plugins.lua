@@ -9,6 +9,10 @@ if not vim.uv.fs_stat(lazypath) then
 		"--branch=stable",
 		lazypath,
 	})
+	if vim.v.shell_error ~= 0 then
+		vim.notify("Failed to clone lazy.nvim", vim.log.levels.ERROR)
+		return
+	end
 end
 vim.opt.rtp:prepend(lazypath)
 
@@ -80,7 +84,6 @@ require("lazy").setup({
 		"neovim/nvim-lspconfig",
 		config = function()
 			vim.lsp.config("ty", {
-				inlay_hints = { enabled = true },
 				settings = {
 					ty = {
 						diagnosticMode = "workspace",
@@ -96,6 +99,11 @@ require("lazy").setup({
 
 			vim.api.nvim_create_autocmd("LspAttach", {
 				callback = function(args)
+					local client = vim.lsp.get_client_by_id(args.data.client_id)
+					if client and client:supports_method("textDocument/inlayHint", args.buf) then
+						vim.lsp.inlay_hint.enable(true, { bufnr = args.buf })
+					end
+
 					local function map(lhs, rhs, desc)
 						vim.keymap.set("n", lhs, rhs, { buffer = args.buf, desc = desc })
 					end

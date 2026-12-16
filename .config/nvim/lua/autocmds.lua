@@ -1,12 +1,18 @@
 -- Autocmds
 local augroup = vim.api.nvim_create_augroup("Config", { clear = true })
 
--- Save the buffer on focus lost / buffer leave
+-- Save normal modified file buffers on focus lost / buffer leave
 vim.api.nvim_create_autocmd({ "FocusLost", "BufLeave" }, {
 	group = augroup,
 	callback = function()
-		if vim.bo.buftype == "" and vim.bo.modifiable and vim.fn.expand("%") ~= "" then
-			vim.cmd("silent write")
+		if
+			vim.bo.buftype == ""
+			and vim.bo.modifiable
+			and vim.bo.modified
+			and not vim.bo.readonly
+			and vim.fn.expand("%") ~= ""
+		then
+			vim.cmd("silent update")
 		end
 	end,
 })

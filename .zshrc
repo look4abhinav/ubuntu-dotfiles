@@ -6,8 +6,10 @@ if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]
   source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
 fi
 
-# PATH: fzf (~/.fzf), uv/formatters (~/.local/bin), Neovim (/opt/nvim-linux)
-export PATH="$PATH:$HOME/.fzf/bin:$HOME/.local/bin:/opt/nvim-linux/bin"
+# Keep tool paths ahead of system paths without adding duplicates on reload.
+typeset -U path PATH
+path=("$HOME/.fzf/bin" "$HOME/.local/bin" "/opt/nvim-linux/bin" $path)
+export PATH
 export EDITOR='nvim'
 
 # Skip Nvim's startup terminal queries (background/cursor DSR) which time out
@@ -15,7 +17,7 @@ export EDITOR='nvim'
 export NVIM_NOTTYFAST=1
 
 if [[ -d "$HOME/.opencode/bin" ]]; then
-  export PATH="$PATH:$HOME/.opencode/bin"
+  path=("$HOME/.opencode/bin" $path)
 fi
 
 # =============================================================================
@@ -56,7 +58,8 @@ zinit wait lucid for \
     atinit"ZINIT[COMPINIT_OPTS]=-C; zicompinit; zicdreplay" \
         zsh-users/zsh-syntax-highlighting
 
-[[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
+[[ ! -r ~/.p10k.zsh ]] || source ~/.p10k.zsh
+[[ ! -r ~/.config/ubuntu-setup/p10k.zsh ]] || source ~/.config/ubuntu-setup/p10k.zsh
 
 # =============================================================================
 # 4. HISTORY
@@ -99,60 +102,49 @@ zstyle ':fzf-tab:complete:__zoxide_z:*' fzf-preview 'eza -alh $realpath'
 alias nv='nvim'
 alias c='clear'
 alias ls='eza -alh'
-alias up='sudo apt update; sudo apt upgrade -y'
+alias up='sudo apt update && sudo apt upgrade -y'
 alias ca='clear; :> ~/.zsh_history'
 alias path='print -l -- ${(s/:/)PATH}'
 alias zrc='nv ~/.zshrc && exec zsh'
 alias dps='docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"'
-alias upy='UV_NO_MODIFY_PATH=1 uv self update; uv tool upgrade --all'
+alias upy='UV_NO_MODIFY_PATH=1 uv self update && uv tool upgrade --all'
 alias pyc='fd -H -I "^(__pycache__|\.ruff_cache|\.pytest_cache|\.mypy_cache|\.ipynb_checkpoints|\.eggs|\.tox)$|\.(egg-info|egg|pyc|pyo)$" -X rm -rf'
 
 # =============================================================================
 # 8. CACHED SHELL INTEGRATIONS (fzf, zoxide, uv, herdr)
 # =============================================================================
-# Generate each integration once (fast startup) and only when the tool is
-# installed; never leave a stale/empty cache file behind.
 EVAL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/zsh_evals"
 mkdir -p "$EVAL_CACHE_DIR"
 
-if (( $+commands[fzf] )) && [[ ! -f "$EVAL_CACHE_DIR/fzf.zsh" ]]; then
-  fzf --zsh > "$EVAL_CACHE_DIR/fzf.zsh" 2>/dev/null || rm -f "$EVAL_CACHE_DIR/fzf.zsh"
-fi
-[[ -f "$EVAL_CACHE_DIR/fzf.zsh" ]] && source "$EVAL_CACHE_DIR/fzf.zsh"
+_cached_shell_integration() {
+  local name="$1"
+  local tool="$2"
+  shift 2
 
-if (( $+commands[zoxide] )) && [[ ! -f "$EVAL_CACHE_DIR/zoxide.zsh" ]]; then
-  zoxide init --cmd cd zsh > "$EVAL_CACHE_DIR/zoxide.zsh" 2>/dev/null || rm -f "$EVAL_CACHE_DIR/zoxide.zsh"
-fi
-[[ -f "$EVAL_CACHE_DIR/zoxide.zsh" ]] && source "$EVAL_CACHE_DIR/zoxide.zsh"
+  (( $+commands[$tool] )) || return 0
+  local binary="${commands[$tool]}"
+  local cache="$EVAL_CACHE_DIR/$name.zsh"
 
-if (( $+commands[uv] )) && [[ ! -f "$EVAL_CACHE_DIR/uv.zsh" ]]; then
-  uv generate-shell-completion zsh > "$EVAL_CACHE_DIR/uv.zsh" 2>/dev/null || rm -f "$EVAL_CACHE_DIR/uv.zsh"
-fi
-[[ -f "$EVAL_CACHE_DIR/uv.zsh" ]] && source "$EVAL_CACHE_DIR/uv.zsh"
-
-if (( $+commands[herdr] )) && [[ ! -f "$EVAL_CACHE_DIR/herdr.zsh" ]]; then
-  herdr completion zsh > "$EVAL_CACHE_DIR/herdr.zsh" 2>/dev/null || rm -f "$EVAL_CACHE_DIR/herdr.zsh"
-fi
-[[ -f "$EVAL_CACHE_DIR/herdr.zsh" ]] && source "$EVAL_CACHE_DIR/herdr.zsh"
-
-# =============================================================================
-# 9. HOOKS
-# =============================================================================
-chpwd() {
-    emulate -L zsh
-    if [[ -n "$VIRTUAL_ENV" ]]; then
-        local env_root="${VIRTUAL_ENV:h}"
-        if [[ "$PWD" != "$env_root"* ]]; then
-            deactivate
-        fi
+  if [[ ! -s "$cache" || "$binary" -nt "$cache" ]]; then
+    local temporary
+    temporary="$(mktemp "$cache.XXXXXX")" || return 0
+    if "$binary" "$@" > "$temporary" 2>/dev/null && [[ -s "$temporary" ]]; then
+      mv -f -- "$temporary" "$cache" || rm -f -- "$temporary"
+    else
+      rm -f -- "$temporary"
     fi
+  fi
 
-    local venv_name=".venv"
-    if [[ -d "$venv_name" ]]; then
-        local absolute_venv_path="$PWD/$venv_name"
-        if [[ "$VIRTUAL_ENV" == "$absolute_venv_path" ]]; then
-            return
-        fi
-        source "$venv_name/bin/activate"
-    fi
+  [[ ! -r "$cache" ]] || source "$cache"
 }
+
+_cached_shell_integration fzf fzf --zsh
+_cached_shell_integration zoxide zoxide init --cmd cd zsh
+_cached_shell_integration uv uv generate-shell-completion zsh
+_cached_shell_integration herdr herdr completion zsh
+unfunction _cached_shell_integration
+
+# =============================================================================
+# 9. LOCAL OVERRIDES
+# =============================================================================
+[[ ! -r ~/.config/ubuntu-setup/zshrc ]] || source ~/.config/ubuntu-setup/zshrc
