@@ -229,13 +229,13 @@ class DotfileTests(unittest.TestCase):
 
     def test_stow_local_ignore_excludes_maintainer_files(self) -> None:
         expected_ignore = [
-            r"^\.git(/|$)",
-            r"^\.gitignore$",
-            r"^\.github(/|$)",
-            r"^README\.md$",
-            r"^examples(/|$)",
-            r"^tests(/|$)",
-            r"^\.stow-local-ignore$",
+            r"\.git(/|$)",
+            r"\.gitignore$",
+            r"\.github(/|$)",
+            r"README\.md$",
+            r"examples(/|$)",
+            r"tests(/|$)",
+            r"\.stow-local-ignore$",
         ]
         self.assertEqual(read(".stow-local-ignore").splitlines(), expected_ignore)
         stow = shutil.which("stow")
@@ -244,12 +244,8 @@ class DotfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary) / "home"
             home.mkdir()
-            # GNU Stow 2.3.1 wraps path-based local-ignore regexps in
-            # (^|/)...(/|$), so leading ^ anchors only work as direct ignore
-            # regexes. Feed the file's exact lines as --ignore arguments.
-            ignore_args = [f"--ignore={pattern}" for pattern in expected_ignore]
             result = subprocess.run(
-                [stow, "--no-folding", *ignore_args, f"--dir={ROOT.parent}", f"--target={home}", ROOT.name],
+                [stow, "--no-folding", f"--dir={ROOT.parent}", f"--target={home}", ROOT.name],
                 capture_output=True,
                 text=True,
             )
