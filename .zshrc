@@ -104,8 +104,6 @@ if [[ -r "$ZINIT_HOME/zinit.zsh" ]]; then
           zdharma-continuum/fast-syntax-highlighting
 
   [[ ! -r ~/.p10k.zsh ]] || source ~/.p10k.zsh
-  [[ ! -r ~/.config/ubuntu-setup/p10k.zsh ]] || source ~/.config/ubuntu-setup/p10k.zsh
-  (( ! $+functions[p10k] )) || p10k reload
 else
   print -u2 "Zinit is unavailable at $ZINIT_HOME; continuing without shell plugins."
   PROMPT='%F{magenta}❯%f '
@@ -214,6 +212,10 @@ if (( $+commands[uv] )); then
   alias uvv='uv venv'
 fi
 
+if (( $+commands[hermes] )); then
+  alias hsd='hermes sessions list --all | awk '\''NR > 2 && NF {print $NF}'\'' | xargs -P 0 -I {} hermes sessions delete -y {}'
+fi
+
 if (( $+commands[yazi] )); then
   y() {
     setopt localtraps
@@ -286,14 +288,27 @@ else
 fi
 _cached_zsh_completion uvx uvx --generate-shell-completion zsh
 
+if (( $+commands[hermes] )); then
+  typeset hermes_comp="$COMPLETION_CACHE_DIR/_hermes"
+  if [[ ! -s "$hermes_comp" || "${commands[hermes]}" -nt "$hermes_comp" ]]; then
+    typeset hermes_tmp
+    hermes_tmp="$(mktemp "$hermes_comp.XXXXXX")" || hermes_tmp=""
+    if [[ -n "$hermes_tmp" ]]; then
+      if hermes completion zsh > "$hermes_tmp" 2>/dev/null && [[ -s "$hermes_tmp" ]]; then
+        sed -i 's/^compdef _hermes hermes$/if [[ "${funcstack[1]:-}" == "_hermes" ]]; then _hermes "$@"; else compdef _hermes hermes; fi/' "$hermes_tmp"
+        mv -f -- "$hermes_tmp" "$hermes_comp" || rm -f -- "$hermes_tmp"
+        rm -f -- "${ZDOTDIR:-$HOME}/.zcompdump" "${ZDOTDIR:-$HOME}/.zcompdump.zwc"
+      else
+        rm -f -- "$hermes_tmp"
+      fi
+    fi
+  fi
+  unset hermes_comp hermes_tmp
+fi
+
 # Prepend mise shims with zero startup hook cost; opt into live hooks locally if needed.
 if (( $+commands[mise] )); then
   path=("${XDG_DATA_HOME:-$HOME/.local/share}/mise/shims" $path)
 fi
 
 unfunction _refresh_cache_file _cached_shell_integration _cached_zsh_completion
-
-# =============================================================================
-# 9. LOCAL OVERRIDES
-# =============================================================================
-[[ ! -r ~/.config/ubuntu-setup/zshrc ]] || source ~/.config/ubuntu-setup/zshrc

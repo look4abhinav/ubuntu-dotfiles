@@ -65,20 +65,15 @@ class DotfileTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_optional_local_hooks_are_present_and_ordered(self) -> None:
-        hooks = {
-            ".zshrc": "~/.config/ubuntu-setup/zshrc",
-            ".gitconfig": "~/.config/ubuntu-setup/gitconfig",
-            ".config/nvim/init.lua": "~/.config/ubuntu-setup/nvim.lua",
-        }
-        for path, hook in hooks.items():
+    def test_no_ubuntu_setup_hooks_and_hermes_guarded(self) -> None:
+        for path in (".zshrc", ".gitconfig", ".config/nvim/init.lua", "README.md"):
             with self.subTest(path=path):
-                self.assertIn(hook, read(path))
-        zsh_lines = [line for line in read(".zshrc").splitlines() if line.strip()]
-        self.assertIn("source ~/.config/ubuntu-setup/zshrc", zsh_lines[-1])
-        self.assertIn("~/.config/ubuntu-setup/p10k.zsh", read(".zshrc"))
-        init = read(".config/nvim/init.lua")
-        self.assertGreater(init.index("ubuntu-setup/nvim.lua"), init.index('require("plugins")'))
+                self.assertNotIn("ubuntu-setup", read(path))
+        zshrc = read(".zshrc")
+        self.assertIn("if (( $+commands[hermes] )); then", zshrc)
+        self.assertIn("alias hsd=", zshrc)
+        self.assertIn("COMPLETION_CACHE_DIR/_hermes", zshrc)
+        self.assertIn("funcstack[1]", zshrc)
 
     def test_zsh_paths_aliases_and_venv_safety(self) -> None:
         zshrc = read(".zshrc")
@@ -99,9 +94,10 @@ class DotfileTests(unittest.TestCase):
         self.assertIn("mktemp", zshrc)
         self.assertRegex(zshrc, r"(?m)^\s*mv\s+.*\$cache")
 
-    def test_git_config_defers_personal_settings(self) -> None:
+    def test_git_config_settings(self) -> None:
         config = read(".gitconfig")
-        self.assertNotIn("[user]", config)
+        self.assertIn("[user]", config)
+        self.assertNotIn("fsmonitor = true", config)
         self.assertNotIn("[gpg]", config)
         self.assertNotIn("gpgSign", config)
         self.assertNotIn("pruneTags", config)
@@ -233,8 +229,7 @@ class DotfileTests(unittest.TestCase):
         assert zsh is not None
         zshrc = read(".zshrc")
         start = zshrc.index("EVAL_CACHE_DIR=")
-        end = zshrc.index("# 9.", start)
-        snippet = zshrc[start:end]
+        snippet = zshrc[start:]
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
             bin_dir = base / "bin"
@@ -305,46 +300,23 @@ class DotfileTests(unittest.TestCase):
             self.assertEqual(result.stdout.strip(), "lazy")
             self.assertEqual(list((cache_dir / "zsh_completions").glob("_uvx.*")), [])
 
-
-    def test_p10k_local_override_reloads_after_sourcing(self) -> None:
-        zsh = shutil.which("zsh")
-        self.assertIsNotNone(zsh, "zsh is required")
-        assert zsh is not None
-        zshrc = read(".zshrc")
-        base_marker = "[[ ! -r ~/.p10k.zsh ]] || source ~/.p10k.zsh"
-        override_marker = "[[ ! -r ~/.config/ubuntu-setup/p10k.zsh ]] || source ~/.config/ubuntu-setup/p10k.zsh"
-        reload_index = zshrc.index("p10k reload")
-        reload_line_start = zshrc.rindex("\n", 0, reload_index) + 1
-        reload_line_end = zshrc.index("\n", reload_index)
-        self.assertLess(zshrc.index(base_marker), zshrc.index(override_marker))
-        self.assertLess(zshrc.index(override_marker), reload_line_start)
-        reload_line = zshrc[reload_line_start:reload_line_end]
-        self.assertIn("functions[p10k]", reload_line)
-        self.assertIn("|| p10k reload", reload_line)
-        snippet = zshrc[zshrc.index(base_marker):reload_line_end] + "\n"
-        cases = [
-            (True, ["base", "override", "reload"]),
-            (False, ["base", "override"]),
-        ]
-        for defines_p10k, expected in cases:
-            with self.subTest(defines_p10k=defines_p10k):
-                with tempfile.TemporaryDirectory() as temporary:
-                    home = Path(temporary)
-                    config_dir = home / ".config/ubuntu-setup"
-                    config_dir.mkdir(parents=True)
-                    base_body = "print -r -- base\n"
-                    if defines_p10k:
-                        base_body += "p10k() { print -r -- reload; }\n"
-                    (home / ".p10k.zsh").write_text(base_body, encoding="utf-8")
-                    (config_dir / "p10k.zsh").write_text("print -r -- override\n", encoding="utf-8")
-                    snippet_path = home / "p10k-snippet.zsh"
-                    snippet_path.write_text(snippet, encoding="utf-8")
-                    env = os.environ.copy()
-                    env.update({"HOME": str(home)})
-                    script = f"source {shlex.quote(str(snippet_path))}\nprint -r -- done\n"
-                    result = subprocess.run([zsh, "-f", "-c", script], capture_output=True, text=True, env=env)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(result.stdout.splitlines(), [*expected, "done"])
+            hermes = bin_dir / "hermes"
+            hermes.write_text(
+                "#!/bin/sh\nprintf '%s\\n' '#compdef hermes' '_hermes() { :; }' 'compdef _hermes hermes'\n",
+                encoding="utf-8",
+            )
+            hermes.chmod(hermes.stat().st_mode | stat.S_IXUSR)
+            os.utime(hermes, (1_700_000_000, 1_700_000_000))
+            (base / ".zcompdump").write_text("stale", encoding="utf-8")
+            (base / ".zcompdump.zwc").write_text("stale", encoding="utf-8")
+            result = run_cache()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            hermes_comp = (cache_dir / "zsh_completions" / "_hermes").read_text(encoding="utf-8")
+            self.assertIn("funcstack[1]", hermes_comp)
+            self.assertIn('_hermes "$@"', hermes_comp)
+            self.assertFalse((base / ".zcompdump").exists())
+            self.assertFalse((base / ".zcompdump.zwc").exists())
+            self.assertEqual(list((cache_dir / "zsh_completions").glob("_hermes.*")), [])
 
     def test_stow_local_ignore_excludes_maintainer_files(self) -> None:
         expected_ignore = [

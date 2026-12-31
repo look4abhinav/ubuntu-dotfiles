@@ -6,7 +6,6 @@
 	helper = !gh auth git-credential
 [core]
 	preloadindex = true
-	fsmonitor = true
 	untrackedcache = true
 	pager = delta
 [interactive]
@@ -65,5 +64,6 @@
 	defaultBranch = main
 [diff]
 	algorithm = histogram
-[include]
-	path = ~/.config/ubuntu-setup/gitconfig
+[user]
+	name = Abhinav Srivastava
+	email = look4abhinav@outlook.in
