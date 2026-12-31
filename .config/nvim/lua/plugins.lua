@@ -24,50 +24,190 @@ require("lazy").setup({
 		config = function()
 			require("catppuccin").setup({
 				flavour = "mocha",
-				integrations = { native_lsp = true, treesitter = true },
+				auto_integrations = false,
+				integrations = {
+					blink_cmp = { style = "bordered" },
+					gitsigns = true,
+					mini = { enabled = true },
+					native_lsp = { enabled = true },
+					render_markdown = true,
+					snacks = { enabled = true },
+					treesitter = true,
+				},
 			})
-			vim.cmd.colorscheme("catppuccin")
+			vim.cmd.colorscheme("catppuccin-mocha")
 		end,
 	},
 
 	{
-		"nvim-tree/nvim-tree.lua",
-		dependencies = "nvim-tree/nvim-web-devicons",
-		cmd = { "NvimTreeToggle" },
-		config = function()
-			require("nvim-tree").setup({
-				sort_by = "case_sensitive",
-				view = { width = 30, side = "right" },
-				renderer = { group_empty = true },
-				filters = { dotfiles = false },
-			})
+		"folke/snacks.nvim",
+		priority = 1000,
+		lazy = false,
+		opts = {
+			bigfile = { enabled = true },
+			bufdelete = { enabled = true },
+			indent = { enabled = true },
+			input = { enabled = true },
+			lazygit = { enabled = true },
+			notifier = { enabled = true, timeout = 3000 },
+			quickfile = { enabled = true },
+			picker = {
+				enabled = true,
+				sources = {
+					files = { hidden = true },
+					grep = { hidden = true },
+				},
+				win = {
+					input = {
+						keys = {
+							["<Esc>"] = { "close", mode = { "n", "i" } },
+						},
+					},
+				},
+			},
+		},
+		keys = {
+			{
+				"<leader>sf",
+				function()
+					Snacks.picker.files()
+				end,
+				desc = "Search files",
+			},
+			{
+				"<leader>sg",
+				function()
+					Snacks.picker.grep()
+				end,
+				desc = "Search in project (grep)",
+			},
+			{
+				"<leader>sw",
+				function()
+					Snacks.picker.grep_word()
+				end,
+				mode = { "n", "x" },
+				desc = "Search word or selection",
+			},
+			{
+				"<leader>sb",
+				function()
+					Snacks.picker.buffers()
+				end,
+				desc = "Search buffers",
+			},
+			{
+				"<leader>sd",
+				function()
+					Snacks.picker.diagnostics()
+				end,
+				desc = "Search diagnostics",
+			},
+			{
+				"<leader>ss",
+				function()
+					Snacks.picker.lsp_symbols()
+				end,
+				desc = "Search symbols",
+			},
+			{
+				"<leader>sk",
+				function()
+					Snacks.picker.keymaps()
+				end,
+				desc = "Search keymaps",
+			},
+			{
+				"<leader>sr",
+				function()
+					Snacks.picker.resume()
+				end,
+				desc = "Resume last search",
+			},
+			{
+				"<leader>gg",
+				function()
+					Snacks.lazygit()
+				end,
+				desc = "Open Lazygit",
+			},
+		},
+	},
+
+	{
+		"mikavilpas/yazi.nvim",
+		event = "VeryLazy",
+		dependencies = { "nvim-lua/plenary.nvim" },
+		init = function()
+			vim.g.loaded_netrwPlugin = 1
 		end,
+		keys = {
+			{
+				"<leader>e",
+				mode = { "n", "v" },
+				"<cmd>Yazi<cr>",
+				desc = "Open yazi at current file",
+			},
+			{
+				"<leader>E",
+				"<cmd>Yazi cwd<cr>",
+				desc = "Open yazi in working directory",
+			},
+		},
+		opts = {
+			open_for_directories = true,
+			keymaps = {
+				show_help = "<f1>",
+			},
+		},
 	},
 
 	{
 		"akinsho/bufferline.nvim",
 		version = "*",
+		event = "VeryLazy",
 		dependencies = "nvim-tree/nvim-web-devicons",
-		cmd = { "BufferLineCycleNext", "BufferLineCyclePrev" },
-		config = function()
-			require("bufferline").setup({
-				options = {
-					mode = "buffers",
-					numbers = "none",
-					show_buffer_close_icons = true,
-					show_close_icon = true,
-					separator_style = "thin",
-				},
-			})
-		end,
+		opts = {
+			options = {
+				mode = "buffers",
+				numbers = "none",
+				diagnostics = "nvim_lsp",
+				always_show_bufferline = false,
+				show_buffer_close_icons = false,
+				show_close_icon = false,
+				separator_style = "thin",
+			},
+		},
+	},
+
+	{
+		"nvim-lualine/lualine.nvim",
+		event = "VeryLazy",
+		dependencies = "nvim-tree/nvim-web-devicons",
+		opts = {
+			options = {
+				theme = "catppuccin-nvim",
+				globalstatus = true,
+				component_separators = { left = "│", right = "│" },
+				section_separators = { left = "", right = "" },
+			},
+			sections = {
+				lualine_a = { "mode" },
+				lualine_b = { "branch", "diff", "diagnostics" },
+				lualine_c = { { "filename", path = 1 } },
+				lualine_x = { "encoding", "filetype" },
+				lualine_y = { "progress" },
+				lualine_z = { "location" },
+			},
+		},
 	},
 
 	{
 		"nvim-treesitter/nvim-treesitter",
-		lazy = false,
+		event = { "BufReadPost", "BufNewFile", "VeryLazy" },
 		build = ":TSUpdate",
 		config = function()
-			require("nvim-treesitter").install({
+			local ensure = {
 				"python",
 				"lua",
 				"bash",
@@ -76,12 +216,20 @@ require("lazy").setup({
 				"toml",
 				"markdown",
 				"markdown_inline",
-			})
+			}
+			local installed = require("nvim-treesitter").get_installed()
+			local missing = vim.tbl_filter(function(lang)
+				return not vim.tbl_contains(installed, lang)
+			end, ensure)
+			if #missing > 0 then
+				require("nvim-treesitter").install(missing)
+			end
 		end,
 	},
 
 	{
 		"neovim/nvim-lspconfig",
+		event = { "BufReadPre", "BufNewFile" },
 		config = function()
 			vim.lsp.config("ty", {
 				settings = {
@@ -95,7 +243,32 @@ require("lazy").setup({
 					},
 				},
 			})
-			vim.lsp.enable("ty")
+
+			vim.lsp.config("lua_ls", {
+				settings = {
+					Lua = {
+						runtime = { version = "LuaJIT" },
+						diagnostics = { globals = { "vim", "Snacks" } },
+						workspace = {
+							checkThirdParty = false,
+							library = { vim.env.VIMRUNTIME },
+						},
+						telemetry = { enable = false },
+					},
+				},
+			})
+
+			local servers = {
+				ty = "ty",
+				lua_ls = "lua-language-server",
+				bashls = "bash-language-server",
+				marksman = "marksman",
+			}
+			for name, binary in pairs(servers) do
+				if vim.fn.executable(binary) == 1 then
+					vim.lsp.enable(name)
+				end
+			end
 
 			vim.api.nvim_create_autocmd("LspAttach", {
 				callback = function(args)
@@ -107,16 +280,25 @@ require("lazy").setup({
 					local function map(lhs, rhs, desc)
 						vim.keymap.set("n", lhs, rhs, { buffer = args.buf, desc = desc })
 					end
-					map("gd", vim.lsp.buf.definition, "Go to definition")
-					map("gr", function()
-						require("telescope.builtin").lsp_references()
+					map("gd", function()
+						Snacks.picker.lsp_definitions()
+					end, "Go to definition")
+					map("grr", function()
+						Snacks.picker.lsp_references()
 					end, "Find references")
-					map("K", vim.lsp.buf.hover, "Hover documentation")
+					map("gri", function()
+						Snacks.picker.lsp_implementations()
+					end, "Go to implementation")
+					map("grt", function()
+						Snacks.picker.lsp_type_definitions()
+					end, "Go to type definition")
 					map("<leader>rn", vim.lsp.buf.rename, "Rename symbol")
 					map("<leader>ca", vim.lsp.buf.code_action, "Code action")
-					map("[d", vim.diagnostic.goto_prev, "Prev diagnostic")
-					map("]d", vim.diagnostic.goto_next, "Next diagnostic")
-					require("mini.clue").ensure_buf_triggers()
+
+					local ok, clue = pcall(require, "mini.clue")
+					if ok then
+						clue.ensure_buf_triggers(args.buf)
+					end
 				end,
 			})
 		end,
@@ -125,6 +307,7 @@ require("lazy").setup({
 	{
 		"saghen/blink.cmp",
 		version = "*",
+		event = { "InsertEnter", "CmdlineEnter" },
 		opts = {
 			sources = { default = { "lsp", "path", "buffer" } },
 			signature = {
@@ -138,7 +321,13 @@ require("lazy").setup({
 				["<C-space>"] = { "show", "show_documentation", "hide_documentation" },
 				["<C-e>"] = { "hide" },
 			},
-			completion = { documentation = { auto_show = true } },
+			completion = {
+				menu = { border = "rounded" },
+				documentation = {
+					auto_show = true,
+					window = { border = "rounded" },
+				},
+			},
 		},
 	},
 
@@ -154,7 +343,7 @@ require("lazy").setup({
 				sh = { "shfmt" },
 				bash = { "shfmt" },
 			},
-			format_on_save = { timeout_ms = 500, lsp_fallback = true },
+			format_on_save = { timeout_ms = 500, lsp_format = "fallback" },
 		},
 	},
 
@@ -176,49 +365,6 @@ require("lazy").setup({
 	},
 
 	{
-		"nvim-telescope/telescope.nvim",
-		dependencies = { "nvim-lua/plenary.nvim", "nvim-tree/nvim-web-devicons" },
-		keys = {
-			{ "<leader>sf", "<cmd>Telescope find_files<CR>", desc = "Search files" },
-			{ "<leader>sg", "<cmd>Telescope live_grep<CR>", desc = "Search in project (grep)" },
-			{
-				"<leader>sw",
-				function()
-					require("telescope.builtin").live_grep({
-						default_text = vim.fn.expand("<cword>"),
-					})
-				end,
-				desc = "Search word under cursor",
-			},
-			{ "<leader>sb", "<cmd>Telescope buffers<CR>", desc = "Search buffers" },
-			{ "<leader>sd", "<cmd>Telescope diagnostics<CR>", desc = "Search diagnostics" },
-			{ "<leader>ss", "<cmd>Telescope lsp_document_symbols<CR>", desc = "Search symbols" },
-			{ "<leader>sk", "<cmd>Telescope keymaps show_plug=false<CR>", desc = "Search keymaps" },
-		},
-		config = function()
-			require("telescope").setup({
-				defaults = {
-					path_display = { "truncate" },
-					file_ignore_patterns = { "node_modules", ".git/", "__pycache__", ".venv" },
-					sorting_strategy = "ascending",
-					layout_config = { prompt_position = "top" },
-					mappings = {
-						i = {
-							["<C-j>"] = "move_selection_next",
-							["<C-k>"] = "move_selection_previous",
-							["<Esc>"] = "close",
-						},
-					},
-				},
-				pickers = {
-					find_files = { hidden = true },
-					live_grep = { additional_args = { "--hidden", "--glob=!.git/*" } },
-				},
-			})
-		end,
-	},
-
-	{
 		"lewis6991/gitsigns.nvim",
 		event = { "BufReadPre", "BufNewFile" },
 		config = function()
@@ -231,6 +377,7 @@ require("lazy").setup({
 
 	{
 		"sphamba/smear-cursor.nvim",
+		event = "VeryLazy",
 		opts = {
 			stiffness = 0.9,
 			trailing_stiffness = 0.9,
@@ -241,24 +388,21 @@ require("lazy").setup({
 	{
 		"nvim-mini/mini.cursorword",
 		version = "*",
-		opts = {},
-	},
-
-	{
-		"nvim-mini/mini.comment",
-		version = "*",
+		event = { "BufReadPost", "BufNewFile" },
 		opts = {},
 	},
 
 	{
 		"nvim-mini/mini.surround",
 		version = "*",
+		event = "VeryLazy",
 		opts = {},
 	},
 
 	{
 		"nvim-mini/mini.clue",
 		version = "*",
+		event = "VeryLazy",
 		opts = function()
 			local clue = require("mini.clue")
 			return {
@@ -274,6 +418,8 @@ require("lazy").setup({
 					clue.gen_clues.g(),
 					clue.gen_clues.z(),
 					clue.gen_clues.windows(),
+					{ mode = "n", keys = "<Leader>s", desc = "+Search" },
+					{ mode = "n", keys = "<Leader>g", desc = "+Git" },
 				},
 			}
 		end,
@@ -287,4 +433,18 @@ require("lazy").setup({
 	},
 }, {
 	rocks = { enabled = false },
+	ui = { border = "rounded" },
+	performance = {
+		rtp = {
+			disabled_plugins = {
+				"gzip",
+				"matchit",
+				"netrwPlugin",
+				"tarPlugin",
+				"tohtml",
+				"tutor",
+				"zipPlugin",
+			},
+		},
+	},
 })

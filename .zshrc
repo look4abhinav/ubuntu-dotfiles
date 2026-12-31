@@ -11,6 +11,8 @@ typeset -U path PATH fpath FPATH
 path=("$HOME/.fzf/bin" "$HOME/.local/bin" "/opt/nvim-linux/bin" $path)
 export PATH
 export EDITOR='nvim'
+export VISUAL='nvim'
+(( $+commands[nvim] )) && export SUDO_EDITOR="${commands[nvim]}"
 
 # Skip Nvim's startup terminal queries (background/cursor DSR) which time out
 # over SSH or multiplexers and produce the "Terminal did not respond to DSR" warning.
@@ -165,6 +167,27 @@ alias zrc='nv ~/.zshrc && exec zsh'
 alias dps='docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"'
 alias upy='UV_NO_MODIFY_PATH=1 uv self update && uv tool upgrade --all'
 alias pyc='fd -H -I "^(__pycache__|\.ruff_cache|\.pytest_cache|\.mypy_cache|\.ipynb_checkpoints|\.eggs|\.tox)$|\.(egg-info|egg|pyc|pyo)$" -X rm -rf'
+
+# Route `sudo nvim <files>` through sudoedit so Neovim runs with your config,
+# theme, plugins, and tools as your user instead of root.
+if (( $+commands[nvim] )); then
+  sudo() {
+    if [[ "${1:-}" == (nvim|nv) && $# -gt 1 ]]; then
+      local arg use_sudoedit=1
+      for arg in "${@:2}"; do
+        if [[ "$arg" == (-*|+*) ]]; then
+          use_sudoedit=0
+          break
+        fi
+      done
+      if (( use_sudoedit )); then
+        SUDO_EDITOR="${commands[nvim]}" command sudoedit -- "${@:2}"
+        return
+      fi
+    fi
+    command sudo "$@"
+  }
+fi
 
 if (( $+commands[uv] )); then
   alias uv='noglob uv'
