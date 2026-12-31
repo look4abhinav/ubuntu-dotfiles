@@ -23,6 +23,8 @@ class DotfileTests(unittest.TestCase):
         assert zsh is not None
         result = subprocess.run([zsh, "-n", str(ROOT / ".zshrc")], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+        env_result = subprocess.run([zsh, "-n", str(ROOT / ".zshenv")], capture_output=True, text=True)
+        self.assertEqual(env_result.returncode, 0, env_result.stderr)
 
     def test_lua_files_compile_without_executing_config(self) -> None:
         nvim = shutil.which("nvim")
@@ -68,15 +70,12 @@ class DotfileTests(unittest.TestCase):
             ".zshrc": "~/.config/ubuntu-setup/zshrc",
             ".gitconfig": "~/.config/ubuntu-setup/gitconfig",
             ".config/nvim/init.lua": "~/.config/ubuntu-setup/nvim.lua",
-            ".config/tmux/tmux.conf": "$HOME/.config/ubuntu-setup/tmux.conf",
         }
         for path, hook in hooks.items():
             with self.subTest(path=path):
                 self.assertIn(hook, read(path))
         zsh_lines = [line for line in read(".zshrc").splitlines() if line.strip()]
         self.assertIn("source ~/.config/ubuntu-setup/zshrc", zsh_lines[-1])
-        tmux_lines = [line for line in read(".config/tmux/tmux.conf").splitlines() if line.strip()]
-        self.assertIn("source-file $HOME/.config/ubuntu-setup/tmux.conf", tmux_lines[-1])
         self.assertIn("~/.config/ubuntu-setup/p10k.zsh", read(".zshrc"))
         init = read(".config/nvim/init.lua")
         self.assertGreater(init.index("ubuntu-setup/nvim.lua"), init.index('require("plugins")'))
@@ -89,6 +88,14 @@ class DotfileTests(unittest.TestCase):
         self.assertNotIn('source "$venv_name/bin/activate"', zshrc)
         self.assertIn("alias up='sudo apt update && sudo apt upgrade -y'", zshrc)
         self.assertIn("alias upy='UV_NO_MODIFY_PATH=1 uv self update && uv tool upgrade --all'", zshrc)
+        self.assertNotIn("HISTDUP=", zshrc)
+        self.assertNotIn("alias ca=", zshrc)
+        self.assertNotIn("OMZP::uv", zshrc)
+        self.assertNotIn("OMZP::aws", zshrc)
+        self.assertNotIn("OMZP::python", zshrc)
+        self.assertNotIn("zsh-users/zsh-syntax-highlighting", zshrc)
+        self.assertIn("zdharma-continuum/fast-syntax-highlighting", zshrc)
+        self.assertIn("olets/zsh-abbr", zshrc)
         self.assertIn("mktemp", zshrc)
         self.assertRegex(zshrc, r"(?m)^\s*mv\s+.*\$cache")
 
@@ -117,19 +124,13 @@ class DotfileTests(unittest.TestCase):
 
     def test_runtime_state_is_outside_checkout(self) -> None:
         zshrc = read(".zshrc")
-        tmux = read(".config/tmux/tmux.conf")
         plugins = read(".config/nvim/lua/plugins.lua")
-        for content in (zshrc, tmux, plugins):
+        for content in (zshrc, plugins):
             self.assertNotIn("~/dotfiles", content)
             self.assertNotIn("$HOME/dotfiles", content)
         self.assertIn('XDG_DATA_HOME', zshrc)
         self.assertIn('XDG_CACHE_HOME', zshrc)
         self.assertIn('stdpath("data")', plugins)
-        self.assertIn("$HOME/.local/share/tmux/plugins", tmux)
-        self.assertNotIn("TMUX_PLUGIN_MANAGER_PATH '~", tmux)
-        self.assertNotIn("~/.config/tmux/plugins", tmux)
-        self.assertIn("catppuccin/tmux#v2.1.0", tmux)
-        self.assertNotRegex(tmux, r"(?m)^run ")
 
     def test_neovim_autosave_preserves_forced_discard(self) -> None:
         nvim = shutil.which("nvim")
@@ -226,61 +227,6 @@ class DotfileTests(unittest.TestCase):
                 self.assertEqual(result.stdout.strip(), "ZSH_STILL_OK")
                 self.assertIn("Zinit is unavailable", result.stderr)
 
-    def test_tmux_plugin_path_expands_home(self) -> None:
-        tmux = shutil.which("tmux")
-        self.assertIsNotNone(tmux, "tmux is required")
-        assert tmux is not None
-        with tempfile.TemporaryDirectory() as temporary:
-            base = Path(temporary)
-            home = base / "home"
-            socket_dir = base / "tmp"
-            home.mkdir()
-            socket_dir.mkdir()
-            scripts = [
-                home / ".local/share/tmux/plugins/tpm/tpm",
-                home / ".local/share/tmux/plugins/tpm/bin/install_plugins",
-                home / ".local/share/tmux/plugins/tmux/catppuccin.tmux",
-            ]
-            for script in scripts:
-                script.parent.mkdir(parents=True, exist_ok=True)
-                script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-                script.chmod(script.stat().st_mode | stat.S_IXUSR)
-            local_dir = home / ".config/ubuntu-setup"
-            local_dir.mkdir(parents=True)
-            (local_dir / "tmux.conf").write_text("set-option -g @local_probe loaded\n", encoding="utf-8")
-            env = os.environ.copy()
-            env.update({"HOME": str(home), "TMUX_TMPDIR": str(socket_dir)})
-            env.pop("TMUX", None)
-            socket = f"dotfiles-probe-{os.getpid()}"
-            try:
-                result = subprocess.run(
-                    [tmux, "-L", socket, "-f", str(ROOT / ".config/tmux/tmux.conf"), "new-session", "-d", "-s", "probe"],
-                    cwd=base,
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                plugin_path = subprocess.run(
-                    [tmux, "-L", socket, "show-environment", "-g", "TMUX_PLUGIN_MANAGER_PATH"],
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                ).stdout.strip()
-                self.assertEqual(plugin_path, f"TMUX_PLUGIN_MANAGER_PATH={home}/.local/share/tmux/plugins")
-                local_probe = subprocess.run(
-                    [tmux, "-L", socket, "show-options", "-gv", "@local_probe"],
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                ).stdout.strip()
-                self.assertEqual(local_probe, "loaded")
-                self.assertFalse((base / "~").exists())
-            finally:
-                subprocess.run([tmux, "-L", socket, "kill-server"], env=env, capture_output=True)
-
     def test_shell_integration_cache_refreshes_and_preserves_good_cache(self) -> None:
         zsh = shutil.which("zsh")
         self.assertIsNotNone(zsh, "zsh is required")
@@ -338,6 +284,26 @@ class DotfileTests(unittest.TestCase):
             self.assertEqual(result.stdout.strip(), "second")
             self.assertFalse((stale.parent / "uv.zsh").exists())
             self.assertFalse((stale.parent / "herdr.zsh").exists())
+
+            uvx = bin_dir / "uvx"
+            uvx.write_text("#!/bin/sh\nprintf '%s\\n' 'typeset -g UVX_MUST_NOT_SOURCE=1'\n", encoding="utf-8")
+            uvx.chmod(uvx.stat().st_mode | stat.S_IXUSR)
+            os.utime(uvx, (1_700_000_000, 1_700_000_000))
+            env = os.environ.copy()
+            env.update({
+                "HOME": str(base),
+                "XDG_CACHE_HOME": str(cache_dir),
+                "PATH": str(bin_dir) + os.pathsep + os.defpath,
+            })
+            script = (
+                f"source {shlex.quote(str(snippet_path))}\n"
+                "print -r -- ${UVX_MUST_NOT_SOURCE:-lazy}\n"
+                "[[ -s \"$COMPLETION_CACHE_DIR/_uvx\" ]]\n"
+            )
+            result = subprocess.run([zsh, "-f", "-c", script], capture_output=True, text=True, env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "lazy")
+            self.assertEqual(list((cache_dir / "zsh_completions").glob("_uvx.*")), [])
 
 
     def test_p10k_local_override_reloads_after_sourcing(self) -> None:
@@ -407,12 +373,21 @@ class DotfileTests(unittest.TestCase):
                 with self.subTest(ignored=ignored):
                     target = home / ignored
                     self.assertFalse(target.exists() or target.is_symlink(), ignored)
-            for linked in (".zshrc", ".gitconfig", "AGENTS.md", ".config/nvim/init.lua", ".config/tmux/tmux.conf"):
+            for linked in (
+                ".zshenv",
+                ".zshrc",
+                ".gitconfig",
+                "AGENTS.md",
+                ".config/nvim/init.lua",
+                ".config/atuin/config.toml",
+                ".config/lazygit/config.yml",
+                ".config/yazi/yazi.toml",
+            ):
                 with self.subTest(linked=linked):
                     target = home / linked
                     self.assertTrue(target.is_symlink(), linked)
                     self.assertEqual(target.resolve(), (ROOT / linked).resolve())
-            for directory in (".config", ".config/nvim", ".config/tmux"):
+            for directory in (".config", ".config/nvim"):
                 with self.subTest(directory=directory):
                     target = home / directory
                     self.assertTrue(target.is_dir() and not target.is_symlink(), directory)
